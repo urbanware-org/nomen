@@ -46,23 +46,15 @@ def convert_case(directory, case, conflict_mode, recursive=False,
 
     time_start = dt.now()
 
-    list_content = []
-    list_excluded = []
-    list_renamed = []
-    list_skipped = []
-    regex = re.compile("(.*)")
-
     __check_config_mismatch(case, cfg_lower, cfg_title, cfg_mixed, cfg_upper)
-    list_content, list_excluded = \
-        common.get_files(directory, recursive, True, regex, False,
-                         ignore_symlinks)
 
-    for item in list_content:
-        list_files = item[1]
-        list_renamed, list_skipped = \
-            __convert_case(list_files, list_renamed, list_skipped, case,
-                           conflict_mode, recursive, cfg_lower, cfg_mixed,
-                           cfg_title, cfg_upper)
+    def prepare(files):
+        return __convert_case(files, [], [], case, conflict_mode, recursive,
+                              cfg_lower, cfg_mixed, cfg_title, cfg_upper)
+
+    list_renamed, list_excluded, list_skipped = \
+        common.process_files(directory, prepare, simulate, recursive,
+                             ignore_symlinks=ignore_symlinks)
 
     if simulate:
         list_header = []
@@ -80,8 +72,6 @@ def convert_case(directory, case, conflict_mode, recursive=False,
 
         common.report(report_file, list_header, list_renamed, list_excluded,
                       list_skipped, time_start)
-    else:
-        common.rename(list_renamed)
 
 
 def get_version():
@@ -140,21 +130,17 @@ def modify_names(directory, action, position, input_string,
 
     time_start = dt.now()
 
-    list_content = []
-    list_excluded = []
-    list_renamed = []
-    list_skipped = []
     regex = None
     if pattern is not None:
         regex = common.compile_regex(pattern, ignore_case, regex_syntax)
 
-    list_content, list_excluded = \
-        common.get_files(directory, recursive, ignore_case, regex, exclude,
-                         ignore_symlinks)
-    for item in list_content:
-        list_files = item[1]
-        __modify_names(list_files, list_renamed, list_skipped, action,
-                       position, input_string, replace_string, strip_chars)
+    def prepare(files):
+        return __modify_names(files, [], [], action, position, input_string,
+                              replace_string, strip_chars)
+
+    list_renamed, list_excluded, list_skipped = \
+        common.process_files(directory, prepare, simulate, recursive,
+                             ignore_case, regex, exclude, ignore_symlinks)
 
     if simulate:
         explicit = None
@@ -193,8 +179,6 @@ def modify_names(directory, action, position, input_string,
 
         common.report(report_file, list_header, list_renamed, list_excluded,
                       list_skipped, time_start)
-    else:
-        common.rename(list_renamed)
 
 
 def rename_files(directory, rename_mode, separator=" ", recursive=False,
@@ -238,38 +222,25 @@ def rename_files(directory, rename_mode, separator=" ", recursive=False,
 
     time_start = dt.now()
 
-    list_content = []
-    list_excluded = []
-    list_renamed = []
-    list_skipped = []
     regex = None
     if pattern is not None:
         regex = common.compile_regex(pattern, ignore_case, regex_syntax)
 
-    list_content, list_excluded = \
-        common.get_files(directory, recursive, ignore_case, regex, exclude,
-                         ignore_symlinks, order_by)
+    def prepare(files):
+        if rename_mode in ("fill-gaps", "rename-new"):
+            return __rename_files_fill(files, [], [], separator, padding,
+                                       rename_mode == "fill-gaps",
+                                       ignore_file_ext, custom_name, step)
+        if rename_mode == "keep-order":
+            return __rename_files_keep_order(files, [], [], separator, padding,
+                                             ignore_file_ext, custom_name,
+                                             step, order_by)
+        raise Exception("An invalid rename mode was given.")
 
-    for item in list_content:
-        list_files = item[1]
-        if rename_mode == "fill-gaps":
-            list_renamed, list_skipped = \
-                __rename_files_fill(list_files, list_renamed, list_skipped,
-                                    separator, padding, True, ignore_file_ext,
-                                    custom_name, step)
-        elif rename_mode == "rename-new":
-            list_renamed, list_skipped = \
-                __rename_files_fill(list_files, list_renamed, list_skipped,
-                                    separator, padding, False,
-                                    ignore_file_ext, custom_name, step)
-        elif rename_mode == "keep-order":
-            list_renamed, list_skipped = \
-                __rename_files_keep_order(list_files, list_renamed,
-                                          list_skipped, separator, padding,
-                                          ignore_file_ext, custom_name, step,
-                                          order_by)
-        else:
-            raise Exception("An invalid rename mode was given.")
+    list_renamed, list_excluded, list_skipped = \
+        common.process_files(directory, prepare, simulate, recursive,
+                             ignore_case, regex, exclude, ignore_symlinks,
+                             order_by)
 
     if simulate:
         if padding == 0:
@@ -315,8 +286,6 @@ def rename_files(directory, rename_mode, separator=" ", recursive=False,
 
         common.report(report_file, list_header, list_renamed, list_excluded,
                       list_skipped, time_start)
-    else:
-        common.rename(list_renamed)
 
 
 def __check_config_mismatch(case, cfg_lower, cfg_title, cfg_mixed, cfg_upper):

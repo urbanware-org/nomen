@@ -13,6 +13,7 @@
 
 __version__ = "2.3.6"
 
+import json
 import os
 import random
 import re
@@ -239,24 +240,95 @@ def format_timestamp(float_stamp=0):
 def get_files(directory, recursive=False, ignore_case=True, regex=None,
               regex_exclude=True, ignore_symlinks=False, order_by=None):
     """
-        Get the files and sub-directories from the given directory.
+        Return the complete lists for callers that need them.
+    """
+    list_content = []
+    list_excluded = []
+    for path, files, excluded in iter_files(directory, recursive, ignore_case,
+                                           regex, regex_exclude,
+                                           ignore_symlinks, order_by):
+        if files:
+            list_content.append([path, files])
+        list_excluded.extend(excluded)
+
+    list_excluded.sort()
+    return list_content, list_excluded
+
+
+def iter_files(directory, recursive=False, ignore_case=True, regex=None,
+               regex_exclude=True, ignore_symlinks=False, order_by=None):
+    """
+        Yield the selected and excluded files one directory at a time.
     """
     pv.path(directory, "given", False, True)
-
     directory = os.path.abspath(directory)
-    list_files = []
+    if recursive:
+        directories = list(__get_directories(directory, ignore_symlinks))
+        if order_by is None:
+            directories.sort()
+    else:
+        directories = [directory]
+
+    for path in directories:
+        files = []
+        excluded = []
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if not entry.is_file(follow_symlinks=not ignore_symlinks):
+                    continue
+                if regex is not None:
+                    name = entry.name.lower() if ignore_case else entry.name
+                    if bool(regex.match(name)) == bool(regex_exclude):
+                        excluded.append(entry.path)
+                        continue
+                files.append(entry.path)
+
+        if order_by is None:
+            files.sort()
+        elif files:
+            files = __set_order(files, order_by)
+
+        if files or excluded:
+            yield path, files, excluded
+
+
+def process_files(directory, prepare, simulate, recursive=False,
+                  ignore_case=True, regex=None, regex_exclude=True,
+                  ignore_symlinks=False, order_by=None):
+    """
+        Plan each directory independently. Only simulations need the full
+        lists of renamed, excluded and skipped files for the report.
+    """
+    list_renamed = []
     list_excluded = []
+    list_skipped = []
+    groups = iter_files(directory, recursive, ignore_case, regex,
+                        regex_exclude, ignore_symlinks, order_by)
 
-    list_files, list_excluded = \
-        __get_files(
-            directory, ignore_case, regex, regex_exclude, ignore_symlinks,
-            recursive, list_files, list_excluded, order_by)
+    # Finish all checks before moving any files. Keep large recursive plans
+    # in a temporary file, one JSON line per directory.
+    # Binary mode keeps the offsets stable across Windows newline conversion.
+    with tempfile.SpooledTemporaryFile(max_size=64 * 1024) as plans:
+        for _, files, excluded in groups:
+            if simulate:
+                list_excluded.extend(excluded)
+            if not files:
+                continue
+            renamed, skipped = prepare(files)
+            if simulate:
+                list_renamed.extend(renamed)
+                list_skipped.extend(skipped)
+            elif not recursive:
+                rename(renamed)
+            elif renamed:
+                plans.write((json.dumps(renamed) + "\n").encode("ascii"))
 
-    if order_by is None:
-        list_files.sort()
+        plans.seek(0)
+        for line in plans:
+            rename(json.loads(line))
+
     list_excluded.sort()
-
-    return list_files, list_excluded
+    return list_renamed, list_excluded, list_skipped
 
 
 def get_fs_case_sensitivity(directory):
@@ -472,64 +544,18 @@ def report(report_file=None, list_header=[], list_renamed=[],
     fh_report.close()
 
 
-def __get_files(directory, ignore_case, regex, regex_exclude, ignore_symlinks,
-                recursive, list_content, list_excluded, order_by):
+def __get_directories(directory, ignore_symlinks):
     """
-        Core method to get the files from the given directory and its
-        sub-directories.
+        Collect directory paths in the original depth-first order.
     """
-    list_dirs = []
-    list_files = []
-
-    for item in os.listdir(directory):
-        path = os.path.join(directory, item)
-        if ignore_symlinks:
-            if os.path.islink(path):
-                continue
-        if os.path.isfile(path):
-            if regex is None:
-                list_files.append(path)
-            else:
-                if regex_exclude:
-                    if ignore_case:
-                        if regex.match(item.lower()):
-                            list_excluded.append(path)
-                        else:
-                            list_files.append(path)
-                    else:
-                        if regex.match(item):
-                            list_excluded.append(path)
-                        else:
-                            list_files.append(path)
-                else:
-                    if ignore_case:
-                        if regex.match(item.lower()):
-                            list_files.append(path)
-                        else:
-                            list_excluded.append(path)
-                    else:
-                        if regex.match(item):
-                            list_files.append(path)
-                        else:
-                            list_excluded.append(path)
-        else:
-            list_dirs.append(path)
-
-    if list_files:
-        if order_by is None:
-            list_files.sort()
-        else:
-            list_files = __set_order(list_files, order_by)
-        list_content.append([directory, list_files])
-
-    if recursive:
-        for directory in list_dirs:
-            list_content, list_excluded = \
-                __get_files(directory, ignore_case, regex, regex_exclude,
-                            ignore_symlinks, True, list_content,
-                            list_excluded, order_by)
-
-    return list_content, list_excluded
+    pending = [directory]
+    while pending:
+        path = pending.pop()
+        yield path
+        with os.scandir(path) as entries:
+            children = [entry.path for entry in entries
+                        if entry.is_dir(follow_symlinks=not ignore_symlinks)]
+        pending.extend(reversed(children))
 
 
 def __set_order(file_list, order_by):

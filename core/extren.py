@@ -44,20 +44,12 @@ def convert_case(directory, case, conflict_mode, recursive=False,
 
     time_start = dt.now()
 
-    list_content = []
-    list_excluded = []
-    list_renamed = []
-    list_skipped = []
-    regex = re.compile("(.*)")
+    def prepare(files):
+        return __convert_case(files, [], [], case, conflict_mode, recursive)
 
-    list_content, list_excluded = \
-        common.get_files(directory, recursive, True, regex, False,
-                         ignore_symlinks)
-    for item in list_content:
-        list_files = item[1]
-        list_renamed, list_skipped = \
-            __convert_case(list_files, list_renamed, list_skipped, case,
-                           conflict_mode, recursive)
+    list_renamed, list_excluded, list_skipped = \
+        common.process_files(directory, prepare, simulate, recursive,
+                             ignore_symlinks=ignore_symlinks)
 
     if simulate:
         list_header = []
@@ -71,8 +63,6 @@ def convert_case(directory, case, conflict_mode, recursive=False,
 
         common.report(report_file, list_header, list_renamed, list_excluded,
                       list_skipped, time_start)
-    else:
-        common.rename(list_renamed)
 
 
 def get_version():
@@ -109,11 +99,7 @@ def rename_extensions(directory, conflict_mode, extension, extension_target,
 
     time_start = dt.now()
 
-    list_content = []
-    list_excluded = []
     list_extensions = []
-    list_renamed = []
-    list_skipped = []
 
     if ";" in extension:
         while ";" * 2 in extension:
@@ -140,14 +126,13 @@ def rename_extensions(directory, conflict_mode, extension, extension_target,
     else:
         regex = re.compile(pattern)
 
-    list_content, list_excluded = \
-        common.get_files(directory, recursive, ignore_case, regex, False,
-                         ignore_symlinks)
-    for item in list_content:
-        list_files = item[1]
-        list_renamed, list_skipped = \
-            __rename_extensions(list_files, list_extensions, list_renamed,
-                                list_skipped, conflict_mode, extension_target)
+    def prepare(files):
+        return __rename_extensions(files, list_extensions, [], [],
+                                   conflict_mode, extension_target)
+
+    list_renamed, list_excluded, list_skipped = \
+        common.process_files(directory, prepare, simulate, recursive,
+                             ignore_case, regex, False, ignore_symlinks)
 
     if simulate:
         list_header = []
@@ -163,8 +148,6 @@ def rename_extensions(directory, conflict_mode, extension, extension_target,
 
         common.report(report_file, list_header, list_renamed, list_excluded,
                       list_skipped, time_start)
-    else:
-        common.rename(list_renamed)
 
 
 def __convert_case(list_files, list_renamed, list_skipped, case,
